@@ -23,9 +23,31 @@
 
 שאילתת SQL אחת שכתבת, והתוצאה שלה:
 
+לכל כלי: כמה פעמים נקרא, משך ממוצע וכמה שגיאות.
+
 ```sql
+select name,
+       count(*)                 as calls,
+       round(avg(duration_ms))  as avg_ms,
+       sum(status = 'error')    as errors
+from steps
+where kind = 'tool'
+group by name
+order by avg_ms desc;
+```
+
+התוצאה (`runs/agent.db`, אחרי `simulate.py --n 5 --fast`):
 
 ```
+name                 calls  avg_ms  errors
+-------------------  -----  ------  ------
+open_ticket          5      42      1
+search_docs          2      24      0
+get_price            1      11      0
+lookup_warning_code  1      6       0
+```
+
+`open_ticket` הוא הכלי האיטי ביותר בממוצע, והוא היחיד שנכשל: אחת מחמש קריאות. הקריאות שלו עוברות ל־CRM, שלפעמים לא עונה. הריצה הייתה עם `--fast`, ולכן הזמנים קצרים פי 10 מזמנים אמיתיים. המדגם קטן (9 קריאות לכלים בסך הכול), ולכן התוצאה מראה כיוון ולא מסקנה.
 
 ## 3. תמונת מצב (שלב 4)
 
