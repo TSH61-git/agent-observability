@@ -9,9 +9,13 @@ from agent.config import Clock, LIVE
 from agent.kb import KnowledgeBase
 
 # ---- settings you will measure in step 5 -------------------------------------------------------------
-SEARCH_FULL_DOCS = True       # search_docs returns whole documents, not just the matching sections
+# Step 5: whole documents made the LLM call after search_docs the most expensive step (and stayed in the
+# history for later turns); the matching sections are enough for the answer.
+SEARCH_FULL_DOCS = False
 SEARCH_TOP_K = 5
-PARALLEL_SLOT_LOOKUP = False  # check_service_slots asks the three branches one after another
+# Step 5: asking the three branches one after another made check_service_slots the slowest step;
+# in parallel the wait is only as long as the slowest branch.
+PARALLEL_SLOT_LOOKUP = True
 # -------------------------------------------------------------------------------------------------------
 
 BRANCHES = ["תל אביב", "חיפה", "באר שבע"]
