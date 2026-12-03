@@ -102,7 +102,18 @@ class Agent:
     def run_turn(self, conv: Conversation, user_text: str) -> TurnResult:
         conv.turns += 1
         conv.messages.append({"role": "user", "content": user_text})
-        result = self._loop(conv)   # TODO step 2a: a trace for the turn (see README)
+        # turn and version go on the trace because pipeline --source langfuse rebuilds turns from them.
+        with propagate_attributes(user_id=conv.user_id, session_id=conv.id, version=self.release,
+                                  trace_name="support-turn", metadata={"turn": str(conv.turns)},
+                                  tags=[self.llm.model, conv.channel]):
+            with self.lf.start_as_current_observation(as_type="agent", name="support-agent",
+                                                      input=user_text) as turn_obs:
+                result = self._loop(conv)
+                turn_obs.update(output=result.answer)
+                if result.stopped_by_guard:
+                    turn_obs.update(level="WARNING", status_message=f"stopped after MAX_STEPS={MAX_STEPS}")
+                # Saved with the turn in the DB, so a row there can be opened as a trace in Langfuse.
+                result.trace_id = self.lf.get_current_trace_id()
         return result
 
     def _loop(self, conv: Conversation) -> TurnResult:
@@ -111,7 +122,15 @@ class Agent:
         self._failures: dict[str, int] = {}
         answer, stopped = "", False
         for _ in range(MAX_STEPS):
-            resp = self._call_llm(conv)   # TODO step 2b: a generation with model, usage and cost
+            # A copy, because conv.messages keeps growing after this call.
+            with self.lf.start_as_current_observation(as_type="generation", name="claude", model=self.llm.model,
+                                                      input=list(conv.messages)) as gen:
+                resp = self._call_llm(conv)
+                step = self._steps[-1]
+                gen.update(output=resp.content, model=resp.model, usage_details=resp.usage,
+                           cost_details=cost_details(resp.model, resp.usage),
+                           # Langfuse derives time-to-first-token from this; the real backend doesn't report it.
+                           completion_start_time=_ts(step.started_at + resp.ttft) if resp.ttft else None)
             conv.messages.append({"role": "assistant", "content": resp.content})
             tool_uses = [b for b in resp.content if b.get("type") == "tool_use"]
             if not tool_uses:
@@ -120,7 +139,12 @@ class Agent:
             results = []
             for block in tool_uses:
                 name, args = block["name"], block["input"]
-                output, error = self._exec_tool(name, args)   # TODO step 2c: a tool observation; mark errors
+                with self.lf.start_as_current_observation(as_type="tool", name=name, input=args) as tool_obs:
+                    output, error = self._exec_tool(name, args)
+                    tool_obs.update(output=output)
+                    if error:
+                        # The tool's failure is returned to the model, not raised, so the span must be marked by hand.
+                        tool_obs.update(level="ERROR", status_message=error)
                 results.append({"type": "tool_result", "tool_use_id": block["id"], "content": output,
                                 **({"is_error": True} if error else {})})
             conv.messages.append({"role": "user", "content": results})
